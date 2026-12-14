@@ -24,7 +24,10 @@ import time
 from typing import Dict, FrozenSet, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import urlencode, urlparse
 
-from analytics_mcp.tools.client import get_required_scopes
+from analytics_mcp.tools.client import (
+    SEARCH_CONSOLE_READONLY_SCOPE,
+    get_required_scopes,
+)
 import httpx
 from mcp.server.auth.provider import (
     AccessToken,
@@ -1050,7 +1053,14 @@ def build_oauth_components(
             default_scopes=provider.google_scopes,
         ),
         revocation_options=RevocationOptions(enabled=True),
-        required_scopes=provider.google_scopes,
+        # The Search Console scope is optional: if the user leaves it
+        # unchecked on Google's consent screen, the Analytics tools keep
+        # working and only the Search Console tools fail.
+        required_scopes=[
+            scope
+            for scope in provider.google_scopes
+            if scope != SEARCH_CONSOLE_READONLY_SCOPE
+        ],
     )
     verifier = ProviderTokenVerifier(provider)
     routes = [

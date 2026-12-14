@@ -44,6 +44,7 @@ from analytics_mcp.tools.admin.config import (
     list_key_events,
 )
 from analytics_mcp.tools.client import (
+    search_console_enabled,
     set_allow_write,
     set_require_request_credentials,
     use_request_access_token,
@@ -66,6 +67,12 @@ from analytics_mcp.tools.reporting.funnel import (
 from analytics_mcp.tools.reporting.conversions import (
     run_conversions_report,
     _run_conversions_report_description,
+)
+from analytics_mcp.tools.search_console import (
+    inspect_search_console_url,
+    list_search_console_sitemaps,
+    list_search_console_sites,
+    run_search_analytics_query,
 )
 
 run_report_with_description = FunctionTool(run_report)
@@ -96,6 +103,18 @@ read_only_tools = [
     run_funnel_report_with_description,
     run_conversions_report_with_description,
 ]
+
+# Fork addition: read-only Google Search Console tools, on when
+# ANALYTICS_MCP_SEARCH_CONSOLE is true (the fork's Dockerfile sets it).
+if search_console_enabled():
+    read_only_tools.extend(
+        [
+            FunctionTool(list_search_console_sites),
+            FunctionTool(run_search_analytics_query),
+            FunctionTool(list_search_console_sitemaps),
+            FunctionTool(inspect_search_console_url),
+        ]
+    )
 
 # Instantiate the write ADK tools (only enabled when --allow-write is set)
 write_tools = [
@@ -202,6 +221,16 @@ def _prepare_mcp_tools(
                 "metrics",
                 "conversion_spec",
             ]
+        elif mcp_tool.name == "run_search_analytics_query":
+            mcp_tool.input_schema["required"] = [
+                "site_url",
+                "start_date",
+                "end_date",
+            ]
+        elif mcp_tool.name == "list_search_console_sitemaps":
+            mcp_tool.input_schema["required"] = ["site_url"]
+        elif mcp_tool.name == "inspect_search_console_url":
+            mcp_tool.input_schema["required"] = ["site_url", "inspection_url"]
         elif mcp_tool.name == "create_property_annotation":
             mcp_tool.input_schema["required"] = [
                 "property_id",

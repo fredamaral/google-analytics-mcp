@@ -16,6 +16,7 @@
 
 import contextlib
 import contextvars
+import os
 import subprocess
 import threading
 from importlib import metadata
@@ -56,6 +57,24 @@ _READ_ONLY_ANALYTICS_SCOPE = (
 # Edit scope for Analytics Admin API write operations.
 _EDIT_ANALYTICS_SCOPE = "https://www.googleapis.com/auth/analytics.edit"
 
+# Read-only scope for the Google Search Console API (fork addition).
+SEARCH_CONSOLE_READONLY_SCOPE = (
+    "https://www.googleapis.com/auth/webmasters.readonly"
+)
+
+_SEARCH_CONSOLE_ENV_VAR = "ANALYTICS_MCP_SEARCH_CONSOLE"
+
+
+def search_console_enabled() -> bool:
+    """Returns whether the read-only Search Console tools are enabled.
+
+    Off unless ANALYTICS_MCP_SEARCH_CONSOLE is true, 1, yes or on, so the
+    upstream behavior is unchanged by default. The fork's Dockerfile turns it
+    on.
+    """
+    raw = (os.environ.get(_SEARCH_CONSOLE_ENV_VAR) or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
 _request_credentials: contextvars.ContextVar[
     oauth2_credentials.Credentials | None
 ] = contextvars.ContextVar("_request_credentials", default=None)
@@ -74,6 +93,8 @@ def get_required_scopes(allow_write: bool = False) -> list[str]:
     scopes = [_READ_ONLY_ANALYTICS_SCOPE]
     if allow_write:
         scopes.append(_EDIT_ANALYTICS_SCOPE)
+    if search_console_enabled():
+        scopes.append(SEARCH_CONSOLE_READONLY_SCOPE)
     return scopes
 
 
@@ -173,6 +194,34 @@ class _ClientManager:
                 client_info=_CLIENT_INFO, credentials=self._get_credentials()
             )
 
+    def get_access_token(self) -> str:
+        """Returns a raw Google access token for REST calls (Search Console).
+
+        Uses the per-request OAuth credentials in HTTP mode, or refreshed ADC
+        credentials in local (stdio) mode.
+        """
+        request_creds = _request_credentials.get()
+        if request_creds is not None and request_creds.token:
+            return request_creds.token
+        ctx_require = _request_require_credentials.get()
+        with self._lock:
+            require_creds = (
+                ctx_require
+                if ctx_require is not None
+                else self._require_request_credentials
+            )
+            if require_creds:
+                raise MissingCredentialsError(
+                    "An 'Authorization: Bearer <token>' header is required "
+                    "when running in multi-tenant HTTP mode."
+                )
+            creds = self._get_credentials()
+            if not creds.valid:
+                from google.auth.transport.requests import Request
+
+                creds.refresh(Request())
+            return creds.token
+
     def create_admin_api_client(
         self,
     ) -> admin_v1beta.AnalyticsAdminServiceClient:
@@ -203,6 +252,11 @@ def set_allow_write(allow_write: bool) -> None:
 def set_require_request_credentials(require: bool) -> None:
     """Configures whether per-request credentials are required (HTTP mode)."""
     _client_manager.set_require_request_credentials(require)
+
+
+def get_google_access_token() -> str:
+    """Returns a raw Google access token for the current request."""
+    return _client_manager.get_access_token()
 
 
 def create_admin_api_client() -> admin_v1beta.AnalyticsAdminServiceClient:
